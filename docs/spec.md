@@ -1,31 +1,31 @@
-# 演員跨平台串流查詢工具 — 技術規格 v0.1
+# Actor Streaming Finder — Technical Spec v0.1
 
-## 一句話說明
-輸入一個演員名字 → 列出他/她所有作品 → 依「哪個串流平台看得到」分組 → 幫使用者判斷要不要為了看某演員的作品去訂某個平台。額外加上 LLM 聊天推薦，以及一個刻意跳脫演算法同溫層的「意外發現」功能。
+## One-line summary
+Enter an actor's name → list all their titles (movies + TV) → group them by "which streaming platform has it" → help the user decide whether it's worth subscribing to a platform just to watch that actor's work. Adds an LLM chat recommendation feature, plus a "serendipity" feature that deliberately steps outside the algorithm's filter bubble.
 
 ---
 
-## 1. API 選型
+## 1. API Selection
 
-| 用途 | 選擇 | 說明 |
+| Purpose | Choice | Notes |
 |---|---|---|
-| 演員搜尋 + 作品清單 | **TMDb API**（免費） | `search/person` 找演員 ID，`person/{id}/combined_credits` 拿全部電影+影集 |
-| 串流平台可用性（基礎版） | **TMDb watch/providers**（免費） | `movie/{id}/watch/providers`、`tv/{id}/watch/providers`，資料來自 JustWatch 授權 |
-| 串流平台可用性（進階版，含 deep link） | **Watchmode API**（免費額度 2,500 次/月） | 若要「點了直接跳轉訂閱頁」再接這個，MVP 階段可以先不接 |
-| 訂閱價格 | **自建資料表，手動維護** | 沒有任何 API 提供即時價格，需自己整理一張表，每季手動更新 |
+| Actor search + title list | **TMDb API** (free) | `search/person` to find the actor ID, `person/{id}/combined_credits` to get all movies + TV shows |
+| Streaming availability (basic) | **TMDb watch/providers** (free) | `movie/{id}/watch/providers`, `tv/{id}/watch/providers`, data licensed from JustWatch |
+| Streaming availability (advanced, with deep link) | **Watchmode API** (free tier: 2,500 calls/month) | Only needed if we want "click to jump straight to the subscribe page" — can skip for MVP |
+| Subscription pricing | **Self-maintained table, manual updates** | No API provides real-time pricing; need to maintain a table manually, updated quarterly |
 
-**MVP 先只接 TMDb，Watchmode 留到 v2。**
+**MVP only integrates TMDb; Watchmode is deferred to v2.**
 
-### 使用的開源套件（Python）
-- `themoviedb`（async wrapper，跟 FastAPI 搭配佳）或 `tmdbv3api`（更輕量、同步）
-- 快取層：SQLite（MVP）→ Redis（如果之後要處理更高併發）
+### Open-source packages used (Python)
+- `themoviedb` (async wrapper, pairs well with FastAPI) or `tmdbv3api` (lighter, synchronous)
+- Caching layer: SQLite (MVP) → Redis (if higher concurrency is needed later)
 
 ---
 
-## 2. 資料表設計（MVP 版，SQLite/Postgres 皆可）
+## 2. Database Schema (MVP version, works with SQLite or Postgres)
 
 ```sql
--- 演員
+-- Actors
 CREATE TABLE actors (
     id INTEGER PRIMARY KEY,         -- TMDb person id
     name TEXT NOT NULL,
@@ -33,19 +33,19 @@ CREATE TABLE actors (
     last_synced_at TIMESTAMP
 );
 
--- 作品（電影或影集）
+-- Titles (movie or TV show)
 CREATE TABLE titles (
     id INTEGER PRIMARY KEY,         -- TMDb movie/tv id
     media_type TEXT CHECK(media_type IN ('movie','tv')),
     name TEXT NOT NULL,
     overview TEXT,
-    genres TEXT,                    -- 逗號分隔或 JSON array
-    keywords TEXT,                  -- JSON array，給 serendipity 功能用
+    genres TEXT,                    -- comma-separated or JSON array
+    keywords TEXT,                  -- JSON array, used for the serendipity feature
     release_date TEXT,
     poster_path TEXT
 );
 
--- 演員 ↔ 作品（多對多，因為之後可能查其他演員時作品會重複）
+-- Actor <-> Title (many-to-many, since titles can repeat across actor lookups)
 CREATE TABLE actor_titles (
     actor_id INTEGER REFERENCES actors(id),
     title_id INTEGER REFERENCES titles(id),
@@ -53,7 +53,7 @@ CREATE TABLE actor_titles (
     PRIMARY KEY (actor_id, title_id)
 );
 
--- 作品在哪些平台可看（依國家區分，先只做 TW 或 US 單一地區）
+-- Which platforms a title is available on (by region; MVP does a single region, TW or US)
 CREATE TABLE title_providers (
     title_id INTEGER REFERENCES titles(id),
     provider_name TEXT NOT NULL,    -- e.g. 'Netflix'
@@ -63,7 +63,7 @@ CREATE TABLE title_providers (
     PRIMARY KEY (title_id, provider_name, provider_type, region)
 );
 
--- 手動維護的訂閱價格表
+-- Manually maintained subscription pricing table
 CREATE TABLE provider_pricing (
     provider_name TEXT PRIMARY KEY,
     monthly_price_usd REAL,
@@ -72,59 +72,61 @@ CREATE TABLE provider_pricing (
 );
 ```
 
-**設計重點**：`title_providers` 跟 `provider_pricing` 分開存，因為一個是「會頻繁變動、來自 API」，一個是「手動維護、不常變」——這樣之後要重新同步 API 資料時不會動到手動維護的價格表。
+**Design note**: `title_providers` and `provider_pricing` are kept as separate tables because one changes frequently and comes from the API, while the other is manually maintained and rarely changes — this way re-syncing API data later won't touch the manually maintained pricing table.
 
 ---
 
-## 3. MVP Feature 範圍（先做這些就夠展示）
+## 3. MVP Feature Scope (just this much is enough to demo)
 
-### Phase 1 — 核心查詢（先做這個，能跑通就是一個完整的小作品）
-- [ ] 輸入演員名字 → 搜尋 → 選定正確的人（同名處理）
-- [ ] 抓取全部作品，依「平台」分組顯示（例如：Netflix 有 8 部、Disney+ 有 3 部）
-- [ ] 對照 `provider_pricing`，算出「訂閱這個平台一個月，可以看到幾部他的作品」
-- [ ] 加入本地快取，同一演員 24 小時內不重打 API
+### Phase 1 — Core lookup (build this first; a working version of just this is already a complete little project)
+- [ ] Enter actor name → search → pick the correct person (disambiguate same names)
+- [ ] Fetch all titles, group and display by platform (e.g., Netflix has 8 titles, Disney+ has 3)
+- [ ] Cross-reference `provider_pricing` to compute "subscribing to this platform for a month gets you how many of their titles"
+- [ ] Add local caching, don't re-hit the API for the same actor within 24 hours
 
-### Phase 2 — LLM 聊天推薦（Feature 1）
-- [ ] 把該演員作品的 `overview` + `genres` 塞進 Claude API context
-- [ ] 使用者自然語言問（例如：「我想看黑色幽默的」）→ 回傳最符合的 1-3 部作品，附推薦理由
-- [ ] 不需要 vector DB，作品數量通常一次塞進 prompt 內即可（單一演員通常 <100 部作品）
+### Phase 2 — LLM chat recommendations (Feature 1)
+- [ ] Feed that actor's titles' `overview` + `genres` into the Claude API context
+- [ ] User asks in natural language (e.g., "I want something darkly comedic") → return the 1-3 best-matching titles with a reason
+- [ ] No vector DB needed — the title count usually fits directly in the prompt (a single actor usually has <100 titles)
 
-### Phase 3 — 跳脫同溫層推薦（Feature 2）
-- [ ] 用 `keywords` 做「部分重疊」而非「完全重疊」的比對邏輯
-- [ ] 或用「常合作的導演/其他演員」當跳板，推薦關聯但非直接同類型的作品
-- [ ] 可以之後研究 MMR（Maximal Marginal Relevance）排序法讓推薦更有意義的「相關但不同」
+### Phase 3 — Filter-bubble-breaking recommendations (Feature 2)
+- [ ] Use `keywords` for "partial overlap" matching instead of "exact overlap"
+- [ ] Or use "frequent collaborating directors/other actors" as a stepping stone to recommend related-but-not-directly-same-genre titles
+- [ ] Could later look into MMR (Maximal Marginal Relevance) ranking to make "related but different" recommendations more meaningful
 
-### v2（有餘力再做）
-- [ ] 接 Watchmode，加上真的能點擊跳轉的 deep link
-- [ ] 支援多國地區切換
-- [ ] 使用者帳號 + 收藏清單
+### v2 (nice-to-have, if there's time)
+- [ ] Integrate Watchmode, add real clickable deep links
+- [ ] Support switching between multiple regions
+- [ ] User accounts + watchlists
 
 ---
 
-## 4. 架構總覽
+## 4. Architecture Overview
 
 ```
-[前端 React/Next.js]
-        │  搜尋演員名字
-        ▼
-[後端 FastAPI]
-   ├─ /search/actor        → TMDb search/person
-   ├─ /actor/{id}/works     → TMDb combined_credits + watch/providers（含快取）
-   ├─ /actor/{id}/chat      → 組 prompt → Claude API → 回傳推薦
-   └─ /actor/{id}/discover  → keyword 部分重疊邏輯 → 回傳「跳脫同溫層」清單
-        │
-        ▼
-[SQLite/Postgres]  ← 快取 TMDb 回應、手動維護價格表
+[Frontend React/Next.js]
+        |  search actor name
+        v
+[Backend FastAPI]
+   |- /search/actor        -> TMDb search/person
+   |- /actor/{id}/works     -> TMDb combined_credits + watch/providers (cached)
+   |- /actor/{id}/chat      -> build prompt -> Claude API -> return recommendations
+   `- /actor/{id}/discover  -> keyword partial-overlap logic -> return "filter-bubble-breaking" list
+        |
+        v
+[SQLite/Postgres]  <- caches TMDb responses, manually maintained pricing table
 ```
 
 ---
 
-## 5. 下一步
+## 5. Next Steps
 
-1. 先寫一個獨立小 script：輸入演員名字 → 印出所有作品 + 平台（不接資料庫，先確認資料抓得到、格式看得懂）
-2. 把 script 包成 FastAPI 的一個 endpoint
-3. 加資料庫快取層
-4. 前端先用最簡單的表格顯示，UI 之後再美化
-5. Feature 1、2 留到核心查詢穩定之後再加
+1. Write a standalone script first: input actor name → print all titles + platforms (no database yet, just confirm the data can be fetched and the format makes sense)
+2. Wrap the script as a FastAPI endpoint
+3. Add a database caching layer
+4. Frontend starts with the simplest possible table display; polish the UI later
+5. Save Features 1 and 2 for after the core lookup flow is stable
 
-這份文件之後如果規格有調整，直接跟我說要改哪一塊就好。
+---
+
+*Original spec drafted in Chinese, translated to English 2026-08-19 per project convention: repo content stays in English.*
