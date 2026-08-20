@@ -13,11 +13,9 @@ response format makes sense. No database, no API server yet.
 
 ## Setup
 
-Uses [pyenv](https://github.com/pyenv/pyenv) + [pyenv-virtualenv](https://github.com/pyenv/pyenv-virtualenv) (env name: `movie_venv`, Python 3.12.0). This repo's `.python-version` file auto-selects it if pyenv is initialized in your shell; otherwise activate manually:
+Requires Python 3.10+. Use whatever virtualenv tool you like.
 
 ```bash
-pyenv virtualenv 3.12.0 movie_venv   # one-time, if you don't already have it
-pyenv activate movie_venv
 pip install -r requirements.txt
 cp .env.example .env   # then fill in your TMDb API key / read access token
 ```

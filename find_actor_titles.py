@@ -46,14 +46,23 @@ def tmdb_get(path: str, params: dict | None = None) -> dict:
     return resp.json()
 
 
-def search_person(name: str) -> dict:
+def search_person(name: str, max_attempts: int = 3) -> dict:
     """Search for a person by name; if there's more than one match, ask the
-    user to disambiguate."""
-    data = tmdb_get("/search/person", {"query": name})
-    results = data.get("results", [])
+    user to disambiguate. If there's no match (e.g. a typo), give the user a
+    chance to retype the name instead of failing outright."""
+    for attempt in range(1, max_attempts + 1):
+        data = tmdb_get("/search/person", {"query": name})
+        results = data.get("results", [])
 
-    if not results:
-        sys.exit(f'No person found for "{name}".')
+        if results:
+            break
+
+        print(f'No person found for "{name}".')
+        if attempt == max_attempts:
+            sys.exit("Giving up — check the spelling and try again.")
+        name = input("Try a different spelling (or press Enter to give up): ").strip()
+        if not name:
+            sys.exit("No name given.")
 
     if len(results) == 1:
         return results[0]
