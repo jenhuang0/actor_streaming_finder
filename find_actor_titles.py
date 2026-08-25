@@ -14,6 +14,7 @@ Usage:
 """
 
 import argparse
+import difflib
 import os
 import sys
 from collections import defaultdict
@@ -46,10 +47,37 @@ def tmdb_get(path: str, params: dict | None = None) -> dict:
     return resp.json()
 
 
+def suggest_people(query: str, limit: int = 3, cutoff: float = 0.4) -> list[dict]:
+    """When an exact search finds nothing, TMDb has no spellcheck endpoint —
+    so search each word of the query individually (a single misspelled word
+    in "ton hanks" still lets "hanks" surface real candidates), then rank
+    everything found by string similarity to the original query.
+
+    This won't catch every typo (if every word is misspelled badly enough
+    that even the per-word search misses, there's nothing to rank), but it
+    catches the common "one wrong word" case for free."""
+    candidates: dict[int, dict] = {}
+    for word in query.split():
+        if len(word) < 3:
+            continue
+        data = tmdb_get("/search/person", {"query": word})
+        for person in data.get("results", []):
+            candidates[person["id"]] = person
+
+    scored = [
+        (difflib.SequenceMatcher(None, query.lower(), person["name"].lower()).ratio(), person)
+        for person in candidates.values()
+    ]
+    scored = [(score, person) for score, person in scored if score >= cutoff]
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [person for _, person in scored[:limit]]
+
+
 def search_person(name: str, max_attempts: int = 3) -> dict:
     """Search for a person by name; if there's more than one match, ask the
-    user to disambiguate. If there's no match (e.g. a typo), give the user a
-    chance to retype the name instead of failing outright."""
+    user to disambiguate. If there's no match (e.g. a typo), offer "did you
+    mean" suggestions, then give the user a chance to retype instead of
+    failing outright."""
     for attempt in range(1, max_attempts + 1):
         data = tmdb_get("/search/person", {"query": name})
         results = data.get("results", [])
@@ -58,6 +86,18 @@ def search_person(name: str, max_attempts: int = 3) -> dict:
             break
 
         print(f'No person found for "{name}".')
+
+        suggestions = suggest_people(name)
+        if suggestions:
+            print("Did you mean:")
+            for i, person in enumerate(suggestions, start=1):
+                print(f"  [{i}] {person['name']} (id={person['id']})")
+            choice = input(
+                "Pick a number, or press Enter to try a different spelling: "
+            ).strip()
+            if choice.isdigit() and 1 <= int(choice) <= len(suggestions):
+                return suggestions[int(choice) - 1]
+
         if attempt == max_attempts:
             sys.exit("Giving up — check the spelling and try again.")
         name = input("Try a different spelling (or press Enter to give up): ").strip()
