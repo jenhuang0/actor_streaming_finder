@@ -8,16 +8,20 @@ Full spec: see `docs/spec.md`.
 
 ## Status
 
-Phase 1, step 2 — FastAPI wraps the same lookup logic used by the CLI. No
-database/caching layer yet.
+Phase 1, step 3 — SQLite caches an actor's titles/providers for 24h (per
+region) so repeat lookups don't re-hit TMDb. Postgres migration not needed
+yet at this scale.
 
 ## Project structure
 
 ```
 backend/
-├── tmdb_client.py   # shared TMDb API logic (no CLI/HTTP-specific code)
-├── cli.py           # terminal script, built on tmdb_client
-└── main.py          # FastAPI app, built on tmdb_client
+├── tmdb_client.py    # TMDb API calls only (no caching, no CLI/HTTP-specific code)
+├── db.py              # SQLite schema + CRUD (schema matches docs/spec.md section 2)
+├── cached_lookup.py   # cache-aware wrapper: serves from db.py on a hit,
+│                       # calls tmdb_client + persists on a miss
+├── cli.py              # terminal script, built on cached_lookup + tmdb_client
+└── main.py             # FastAPI app, built on cached_lookup + tmdb_client
 frontend/             # not started yet
 docs/
 └── spec.md
@@ -60,14 +64,21 @@ uvicorn main:app --reload
 - `GET /search/actor?name=Tom+Hanks` — search for an actor; returns "did you
   mean" suggestions if there's no exact match
 - `GET /actor/{id}/works?region=US` — that actor's titles grouped by
-  streaming platform
+  streaming platform. Response includes `"from_cache": true/false`.
 - Interactive docs at `http://127.0.0.1:8000/docs`
+
+### Cache
+
+`backend/cache.db` (SQLite, gitignored, created automatically on first run).
+An actor's titles + providers are reused for 24h per region — e.g. `TW` and
+`US` are cached separately for the same actor. Delete the file to force a
+full refresh: `rm backend/cache.db`.
 
 ## Roadmap
 
 1. ✅ Standalone script — input actor name, print titles grouped by platform
 2. ✅ FastAPI endpoints (`/search/actor`, `/actor/{id}/works`)
-3. Add a database caching layer (SQLite → Postgres)
+3. ✅ SQLite caching layer (24h TTL, per region)
 4. Simple frontend table (React/Next.js), polish UI later
 5. Feature 1 (LLM chat recommendations) and Feature 2 (filter-bubble-breaking
    discovery) once the core lookup is stable
