@@ -96,31 +96,3 @@ def get_flatrate_providers(media_type: str, title_id: int, region: str) -> list[
     data = tmdb_get(f"/{media_type}/{title_id}/watch/providers")
     region_data = data.get("results", {}).get(region, {})
     return [p["provider_name"] for p in region_data.get("flatrate", [])]
-
-
-def group_titles_by_provider(person_id: int, region: str = "US") -> dict:
-    """The core lookup: all of a person's titles, grouped by streaming
-    platform (flatrate) in the given region. Shared by the CLI and the API
-    so they can never drift out of sync with each other."""
-    titles = get_combined_credits(person_id)
-
-    by_provider: dict[str, list[str]] = {}
-    no_provider: list[str] = []
-
-    for title in titles:
-        name = title.get("title") or title.get("name", "Unknown")
-        providers = get_flatrate_providers(title["media_type"], title["id"], region)
-        if providers:
-            for p in providers:
-                by_provider.setdefault(p, []).append(name)
-        else:
-            no_provider.append(name)
-
-    return {
-        "total_titles": len(titles),
-        "region": region,
-        "by_provider": {
-            provider: sorted(names) for provider, names in by_provider.items()
-        },
-        "not_streaming": sorted(no_provider),
-    }

@@ -13,13 +13,8 @@ Usage:
 import argparse
 import sys
 
-from tmdb_client import (
-    ConfigError,
-    get_person,
-    group_titles_by_provider,
-    search_person,
-    suggest_people,
-)
+from cached_lookup import get_actor_works
+from tmdb_client import ConfigError, get_person, search_person, suggest_people
 
 
 def choose_person(name: str, max_attempts: int = 3) -> dict:
@@ -87,10 +82,11 @@ def main():
 
     print(f"\n== {person['name']} (TMDb id {person['id']}) ==\n")
 
-    result = group_titles_by_provider(person["id"], args.region)
+    result = get_actor_works(person["id"], args.region)
+    cache_note = " (from cache)" if result["from_cache"] else ""
     print(
         f"Found {result['total_titles']} titles. "
-        f"Checking availability in region '{result['region']}'...\n"
+        f"Checking availability in region '{result['region']}'...{cache_note}\n"
     )
 
     for provider, titles in sorted(

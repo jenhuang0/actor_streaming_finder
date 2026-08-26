@@ -14,13 +14,8 @@ Run locally:
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
-from tmdb_client import (
-    ConfigError,
-    get_person,
-    group_titles_by_provider,
-    search_person,
-    suggest_people,
-)
+from cached_lookup import get_actor_works
+from tmdb_client import ConfigError, get_person, search_person, suggest_people
 
 app = FastAPI(title="Actor Streaming Finder API")
 
@@ -80,7 +75,7 @@ def actor_works(person_id: int, region: str = "US"):
     except Exception:
         raise HTTPException(status_code=404, detail=f"No person with id {person_id}")
 
-    result = group_titles_by_provider(person_id, region)
+    result = get_actor_works(person_id, region)
     return {"person": {"id": person["id"], "name": person["name"]}, **result}
 
 
