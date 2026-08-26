@@ -76,9 +76,43 @@ full refresh: `rm backend/cache.db`.
 
 ## Roadmap
 
-1. ✅ Standalone script — input actor name, print titles grouped by platform
-2. ✅ FastAPI endpoints (`/search/actor`, `/actor/{id}/works`)
-3. ✅ SQLite caching layer (24h TTL, per region)
-4. Simple frontend table (React/Next.js), polish UI later
-5. Feature 1 (LLM chat recommendations) and Feature 2 (filter-bubble-breaking
-   discovery) once the core lookup is stable
+Each step exists to answer one specific question before moving on — building
+in this order means every layer sits on something already proven to work,
+instead of debugging the API, the caching, and the UI all at once.
+
+1. ✅ **Standalone script** — input actor name, print titles grouped by platform.
+   *Why:* before writing a web app, backend, or database around TMDb's data,
+   confirm it's actually fetchable and shaped the way the spec assumes
+   (`combined_credits` + `watch/providers` really do give you what you need).
+   No point building three layers on top of an assumption you haven't checked.
+
+2. ✅ **FastAPI endpoints** (`/search/actor`, `/actor/{id}/works`).
+   *Why:* the CLI only a person at a terminal can use. Wrapping the same
+   logic in HTTP endpoints is what lets a browser-based frontend (or Postman,
+   curl, anything) call it. This is also the point where "did you mean"
+   typo suggestions became reusable — a frontend can render them as a
+   dropdown instead of a terminal prompt.
+
+3. ✅ **SQLite caching layer** (24h TTL, per region).
+   *Why:* looking up one actor's full filmography is 100+ TMDb calls (one
+   `watch/providers` call per title). Without caching, every repeat search
+   for the same actor re-does all of that — slow for the user, and
+   pointlessly hammers TMDb for data (what's streaming where) that doesn't
+   change minute to minute. Caching solves both: sub-second repeat lookups,
+   and being a reasonable API citizen.
+
+4. **Simple frontend table** (React/Next.js), polish UI later.
+   *Why:* this is the actual point of the project — right now, using it
+   requires a terminal and knowing Python. A frontend is what makes it
+   something you could actually hand to a non-technical friend and have
+   them use to decide "is it worth subscribing to Netflix for this actor?"
+
+5. **Feature 1 (LLM chat recommendations)** and **Feature 2
+   (filter-bubble-breaking discovery)**, once the core lookup is stable.
+   *Why:* steps 1–4 only answer "where can I watch everything this actor's
+   been in." These two features are what the one-line summary in
+   `docs/spec.md` is actually about — Feature 1 narrows "everything" down to
+   what fits your mood right now; Feature 2 deliberately surfaces
+   related-but-different titles instead of more of the same, so the tool
+   does more than replicate what a streaming platform's own recommendation
+   algorithm already does.
