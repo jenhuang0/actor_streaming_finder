@@ -22,7 +22,8 @@ backend/
 │                       # calls tmdb_client + persists on a miss
 ├── cli.py              # terminal script, built on cached_lookup + tmdb_client
 └── main.py             # FastAPI app, built on cached_lookup + tmdb_client
-frontend/             # not started yet
+frontend/
+└── index.html          # plain HTML/JS, calls the API directly (no build step yet)
 docs/
 └── spec.md
 ```
@@ -67,6 +68,23 @@ uvicorn main:app --reload
   streaming platform. Response includes `"from_cache": true/false`.
 - Interactive docs at `http://127.0.0.1:8000/docs`
 
+### Frontend
+
+Plain HTML/JS for now (no Node/build step) — good enough for "simplest
+possible table display" per the spec; a Next.js rewrite can come later once
+there's an actual UI to polish. Needs the API running (above).
+
+```bash
+cd frontend
+python3 -m http.server 5500
+```
+
+Then open `http://127.0.0.1:5500/`. Search box → picks an exact match
+automatically, shows a "did you mean" / disambiguation list otherwise →
+results grouped by platform, collapsible, with a cache indicator. A
+first-time (uncached) lookup for a prolific actor can take 20-30s — the page
+says so after a few seconds rather than looking frozen.
+
 ### Cache
 
 `backend/cache.db` (SQLite, gitignored, created automatically on first run).
@@ -101,7 +119,8 @@ instead of debugging the API, the caching, and the UI all at once.
    change minute to minute. Caching solves both: sub-second repeat lookups,
    and being a reasonable API citizen.
 
-4. **Simple frontend table** (React/Next.js), polish UI later.
+4. ✅ **Simple frontend table** (plain HTML/JS for now; React/Next.js can come
+   later once there's an actual UI worth polishing).
    *Why:* this is the actual point of the project — right now, using it
    requires a terminal and knowing Python. A frontend is what makes it
    something you could actually hand to a non-technical friend and have

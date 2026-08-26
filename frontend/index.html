@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Actor Streaming Finder</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  :root {
+    --bg: #fafafa;
+    --card: #ffffff;
+    --border: #e2e2e2;
+    --text: #1a1a1a;
+    --muted: #6b6b6b;
+    --accent: #2f6fed;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  main {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 2.5rem 1.25rem 4rem;
+  }
+  h1 {
+    font-size: 1.4rem;
+    margin-bottom: 0.25rem;
+  }
+  p.subtitle {
+    color: var(--muted);
+    margin-top: 0;
+    margin-bottom: 1.5rem;
+    font-size: 0.92rem;
+  }
+  form {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 1.5rem;
+  }
+  input[type="text"] {
+    flex: 1;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 1rem;
+  }
+  select {
+    padding: 0.6rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 1rem;
+    background: var(--card);
+  }
+  button {
+    padding: 0.6rem 1.1rem;
+    border: none;
+    border-radius: 8px;
+    background: var(--accent);
+    color: white;
+    font-size: 1rem;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.secondary {
+    background: var(--card);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  #status {
+    color: var(--muted);
+    font-size: 0.9rem;
+    min-height: 1.2rem;
+    margin-bottom: 1rem;
+  }
+  #status.error { color: #c0392b; }
+  .candidate-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-bottom: 1.5rem;
+  }
+  .candidate {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--card);
+    color: var(--text);
+    cursor: pointer;
+    text-align: left;
+  }
+  .candidate:hover { border-color: var(--accent); }
+  .candidate .name { font-weight: 600; }
+  .candidate .known-for {
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+  #person-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 1rem;
+  }
+  #person-header h2 { margin: 0; font-size: 1.15rem; }
+  #person-header .meta { color: var(--muted); font-size: 0.85rem; }
+  .provider-group {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+    margin-bottom: 0.75rem;
+    overflow: hidden;
+  }
+  .provider-group summary {
+    padding: 0.7rem 1rem;
+    cursor: pointer;
+    font-weight: 600;
+    display: flex;
+    justify-content: space-between;
+  }
+  .provider-group summary .count { color: var(--muted); font-weight: 400; }
+  .provider-group ul {
+    margin: 0;
+    padding: 0 1.25rem 0.9rem 2rem;
+  }
+  .provider-group li { margin-bottom: 0.15rem; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 1.5rem;
+  }
+  th, td {
+    text-align: left;
+    padding: 0.4rem 0.6rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.9rem;
+  }
+  th { color: var(--muted); font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎬 Actor Streaming Finder</h1>
+  <p class="subtitle">Search an actor, see which streaming platform has their work.</p>
+
+  <form id="search-form">
+    <input type="text" id="name-input" placeholder="Actor name, e.g. Tom Hanks" autocomplete="off" required />
+    <select id="region-select">
+      <option value="US">US</option>
+      <option value="TW">TW</option>
+      <option value="JP">JP</option>
+      <option value="GB">GB</option>
+    </select>
+    <button type="submit">Search</button>
+  </form>
+
+  <div id="status"></div>
+  <div id="candidates" class="candidate-list"></div>
+  <div id="results"></div>
+</main>
+
+<script>
+  // Backend must be running: cd backend && uvicorn main:app --reload
+  const API_BASE = "http://127.0.0.1:8000";
+
+  const form = document.getElementById("search-form");
+  const nameInput = document.getElementById("name-input");
+  const regionSelect = document.getElementById("region-select");
+  const statusEl = document.getElementById("status");
+  const candidatesEl = document.getElementById("candidates");
+  const resultsEl = document.getElementById("results");
+
+  function setStatus(text, isError = false) {
+    statusEl.textContent = text;
+    statusEl.className = isError ? "error" : "";
+  }
+
+  function clearOutput() {
+    candidatesEl.innerHTML = "";
+    resultsEl.innerHTML = "";
+  }
+
+  async function apiGet(path) {
+    const res = await fetch(`${API_BASE}${path}`);
+    if (!res.ok) {
+      throw new Error(`API error ${res.status} on ${path}`);
+    }
+    return res.json();
+  }
+
+  function renderCandidates(people, heading) {
+    candidatesEl.innerHTML = "";
+    const label = document.createElement("div");
+    label.textContent = heading;
+    label.style.marginBottom = "0.5rem";
+    label.style.color = "var(--muted)";
+    label.style.fontSize = "0.9rem";
+    candidatesEl.appendChild(label);
+
+    people.forEach((person) => {
+      const btn = document.createElement("button");
+      btn.className = "candidate";
+      btn.type = "button";
+      btn.innerHTML = `
+        <span>
+          <span class="name">${person.name}</span><br/>
+          <span class="known-for">${(person.known_for || []).join(", ")}</span>
+        </span>
+      `;
+      btn.addEventListener("click", () => loadWorks(person.id, person.name));
+      candidatesEl.appendChild(btn);
+    });
+  }
+
+  async function loadWorks(personId, personName) {
+    clearOutput();
+    setStatus(`Loading ${personName}'s titles...`);
+    const region = regionSelect.value;
+
+    // A prolific actor can mean 100+ underlying TMDb calls on a cache miss
+    // (see backend/cached_lookup.py) — can take 20-30s. Without this, a
+    // silent multi-second wait looks like the page has frozen.
+    const slowNotice = setTimeout(() => {
+      setStatus(
+        `Still loading ${personName}'s titles — actors with a lot of credits ` +
+          `can take up to 30s on a first (uncached) lookup...`
+      );
+    }, 4000);
+
+    try {
+      const data = await apiGet(`/actor/${personId}/works?region=${region}`);
+      clearTimeout(slowNotice);
+      const cacheNote = data.from_cache ? " (from cache)" : "";
+      setStatus(`Found ${data.total_titles} titles in region ${data.region}${cacheNote}.`);
+
+      const providers = Object.entries(data.by_provider).sort(
+        (a, b) => b[1].length - a[1].length
+      );
+
+      if (providers.length === 0) {
+        resultsEl.innerHTML = `<p>No streaming (flatrate) availability found in ${data.region}.</p>`;
+      }
+
+      providers.forEach(([provider, titles], i) => {
+        const details = document.createElement("details");
+        details.className = "provider-group";
+        if (i === 0) details.open = true;
+        details.innerHTML = `
+          <summary>${provider} <span class="count">${titles.length}</span></summary>
+          <ul>${titles.map((t) => `<li>${t}</li>`).join("")}</ul>
+        `;
+        resultsEl.appendChild(details);
+      });
+
+      if (data.not_streaming && data.not_streaming.length) {
+        const details = document.createElement("details");
+        details.className = "provider-group";
+        details.innerHTML = `
+          <summary>Not currently streaming <span class="count">${data.not_streaming.length}</span></summary>
+          <ul>${data.not_streaming.map((t) => `<li>${t}</li>`).join("")}</ul>
+        `;
+        resultsEl.appendChild(details);
+      }
+    } catch (err) {
+      clearTimeout(slowNotice);
+      setStatus(err.message, true);
+    }
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearOutput();
+    const name = nameInput.value.trim();
+    if (!name) return;
+
+    setStatus(`Searching for "${name}"...`);
+
+    try {
+      const data = await apiGet(`/search/actor?name=${encodeURIComponent(name)}`);
+
+      if (data.results.length === 1) {
+        await loadWorks(data.results[0].id, data.results[0].name);
+      } else if (data.results.length > 1) {
+        setStatus(`Multiple matches for "${name}" — pick one:`);
+        renderCandidates(data.results, "Matches:");
+      } else if (data.suggestions && data.suggestions.length > 0) {
+        setStatus(`No exact match for "${name}".`);
+        renderCandidates(data.suggestions, "Did you mean:");
+      } else {
+        setStatus(`No person found for "${name}".`, true);
+      }
+    } catch (err) {
+      setStatus(
+        `${err.message} — is the backend running? (cd backend && uvicorn main:app --reload)`,
+        true
+      );
+    }
+  });
+</script>
+</body>
+</html>
