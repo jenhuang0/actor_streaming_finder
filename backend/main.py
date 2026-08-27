@@ -76,7 +76,14 @@ def actor_works(person_id: int, region: str = "US"):
         raise HTTPException(status_code=404, detail=f"No person with id {person_id}")
 
     result = get_actor_works(person_id, region)
-    return {"person": {"id": person["id"], "name": person["name"]}, **result}
+    return {
+        "person": {
+            "id": person["id"],
+            "name": person["name"],
+            "profile_path": person.get("profile_path"),
+        },
+        **result,
+    }
 
 
 @app.get("/")

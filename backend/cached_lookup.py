@@ -40,30 +40,44 @@ def get_actor_works(person_id: int, region: str = "US") -> dict:
     # then persist so the next call within 24h is free.
     person = tmdb_client.get_person(person_id)
     titles = tmdb_client.get_combined_credits(person_id)
+    genre_map = tmdb_client.get_genre_map()
 
     db.upsert_actor(conn, person_id, person["name"], person.get("profile_path"))
 
-    by_provider: dict[str, list[str]] = {}
-    not_streaming: list[str] = []
+    def _card(title: dict, genre_names: list[str]) -> dict:
+        return {
+            "name": title.get("title") or title.get("name", "Unknown"),
+            "poster_path": title.get("poster_path"),
+            "overview": title.get("overview"),
+            "vote_average": title.get("vote_average"),
+            "genres": genre_names,
+        }
+
+    by_provider: dict[str, list[dict]] = {}
+    not_streaming: list[dict] = []
 
     for title in titles:
-        db.upsert_title(conn, person_id, title)
-        name = title.get("title") or title.get("name", "Unknown")
+        genre_names = [genre_map[gid] for gid in title.get("genre_ids", []) if gid in genre_map]
+        db.upsert_title(conn, person_id, title, genre_names)
+        card = _card(title, genre_names)
         providers = tmdb_client.get_flatrate_providers(title["media_type"], title["id"], region)
         db.upsert_providers(conn, title["id"], providers, region)
         if providers:
             for p in providers:
-                by_provider.setdefault(p, []).append(name)
+                by_provider.setdefault(p, []).append(card)
         else:
-            not_streaming.append(name)
+            not_streaming.append(card)
 
     conn.commit()
     conn.close()
 
+    def _sorted(cards: list[dict]) -> list[dict]:
+        return sorted(cards, key=lambda c: c["name"])
+
     return {
         "total_titles": len(titles),
         "region": region,
-        "by_provider": {p: sorted(names) for p, names in by_provider.items()},
-        "not_streaming": sorted(not_streaming),
+        "by_provider": {p: _sorted(cards) for p, cards in by_provider.items()},
+        "not_streaming": _sorted(not_streaming),
         "from_cache": False,
     }

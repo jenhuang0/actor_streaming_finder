@@ -25,10 +25,11 @@ CREATE TABLE IF NOT EXISTS titles (
     media_type TEXT CHECK(media_type IN ('movie','tv')),
     name TEXT NOT NULL,
     overview TEXT,
-    genres TEXT,
+    genres TEXT,                    -- comma-separated names, e.g. "Comedy,Drama"
     keywords TEXT,
     release_date TEXT,
-    poster_path TEXT
+    poster_path TEXT,
+    vote_average REAL
 );
 
 CREATE TABLE IF NOT EXISTS actor_titles (
@@ -65,6 +66,12 @@ def get_connection() -> sqlite3.Connection:
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    # Migration for cache.db files created before vote_average existed.
+    # CREATE TABLE IF NOT EXISTS doesn't add columns to an existing table.
+    try:
+        conn.execute("ALTER TABLE titles ADD COLUMN vote_average REAL")
+    except sqlite3.OperationalError:
+        pass  # column already exists
     conn.commit()
 
 
@@ -102,25 +109,29 @@ def upsert_actor(conn: sqlite3.Connection, actor_id: int, name: str, profile_pat
     )
 
 
-def upsert_title(conn: sqlite3.Connection, actor_id: int, title: dict) -> None:
+def upsert_title(conn: sqlite3.Connection, actor_id: int, title: dict, genre_names: list[str]) -> None:
     conn.execute(
         """
-        INSERT INTO titles (id, media_type, name, overview, release_date, poster_path)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO titles (id, media_type, name, overview, genres, release_date, poster_path, vote_average)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             media_type = excluded.media_type,
             name = excluded.name,
             overview = excluded.overview,
+            genres = excluded.genres,
             release_date = excluded.release_date,
-            poster_path = excluded.poster_path
+            poster_path = excluded.poster_path,
+            vote_average = excluded.vote_average
         """,
         (
             title["id"],
             title["media_type"],
             title.get("title") or title.get("name", "Unknown"),
             title.get("overview"),
+            ",".join(genre_names),
             title.get("release_date") or title.get("first_air_date"),
             title.get("poster_path"),
+            title.get("vote_average"),
         ),
     )
     conn.execute(
@@ -145,12 +156,25 @@ def upsert_providers(conn: sqlite3.Connection, title_id: int, provider_names: li
         )
 
 
+def _title_card(row: sqlite3.Row) -> dict:
+    """Shape used everywhere a title is shown with its poster/rating/genres —
+    the frontend's card grid, not just a plain name string."""
+    return {
+        "name": row["name"],
+        "poster_path": row["poster_path"],
+        "overview": row["overview"],
+        "vote_average": row["vote_average"],
+        "genres": [g for g in (row["genres"] or "").split(",") if g],
+    }
+
+
 def get_cached_works(conn: sqlite3.Connection, actor_id: int, region: str) -> dict:
-    """Rebuild the same shape group_titles_by_provider() returns, from the
-    local cache instead of TMDb."""
+    """Rebuild the same shape cached_lookup.get_actor_works() returns, from
+    the local cache instead of TMDb."""
     titles = conn.execute(
         """
-        SELECT t.id, t.name FROM titles t
+        SELECT t.id, t.name, t.poster_path, t.overview, t.vote_average, t.genres
+        FROM titles t
         JOIN actor_titles at ON at.title_id = t.id
         WHERE at.actor_id = ?
         """,
@@ -168,19 +192,23 @@ def get_cached_works(conn: sqlite3.Connection, actor_id: int, region: str) -> di
     ):
         providers_by_title.setdefault(row["title_id"], []).append(row["provider_name"])
 
-    by_provider: dict[str, list[str]] = {}
-    not_streaming: list[str] = []
+    by_provider: dict[str, list[dict]] = {}
+    not_streaming: list[dict] = []
     for title in titles:
         providers = providers_by_title.get(title["id"], [])
+        card = _title_card(title)
         if providers:
             for p in providers:
-                by_provider.setdefault(p, []).append(title["name"])
+                by_provider.setdefault(p, []).append(card)
         else:
-            not_streaming.append(title["name"])
+            not_streaming.append(card)
+
+    def _sorted(cards: list[dict]) -> list[dict]:
+        return sorted(cards, key=lambda c: c["name"])
 
     return {
         "total_titles": len(titles),
         "region": region,
-        "by_provider": {p: sorted(names) for p, names in by_provider.items()},
-        "not_streaming": sorted(not_streaming),
+        "by_provider": {p: _sorted(cards) for p, cards in by_provider.items()},
+        "not_streaming": _sorted(not_streaming),
     }

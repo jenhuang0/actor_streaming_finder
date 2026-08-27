@@ -94,7 +94,8 @@ def main():
     ):
         print(f"{provider} ({len(titles)}):")
         for t in titles:
-            print(f"  - {t}")
+            rating = f" ({t['vote_average']:.1f})" if t.get("vote_average") else ""
+            print(f"  - {t['name']}{rating}")
         print()
 
     if result["not_streaming"]:
@@ -103,7 +104,7 @@ def main():
             f"({len(result['not_streaming'])}):"
         )
         for t in result["not_streaming"]:
-            print(f"  - {t}")
+            print(f"  - {t['name']}")
 
 
 if __name__ == "__main__":

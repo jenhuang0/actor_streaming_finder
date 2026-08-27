@@ -96,3 +96,25 @@ def get_flatrate_providers(media_type: str, title_id: int, region: str) -> list[
     data = tmdb_get(f"/{media_type}/{title_id}/watch/providers")
     region_data = data.get("results", {}).get(region, {})
     return [p["provider_name"] for p in region_data.get("flatrate", [])]
+
+
+_GENRE_MAP: dict[int, str] | None = None
+
+
+def get_genre_map() -> dict[int, str]:
+    """Movie + TV genre id -> name. TMDb's genre_ids on a title are just
+    numbers; this is the only extra call needed to turn them into
+    human-readable names ("Comedy", "Drama"). The list is effectively
+    static, so fetch once per process and cache in memory."""
+    global _GENRE_MAP
+    if _GENRE_MAP is not None:
+        return _GENRE_MAP
+
+    genre_map: dict[int, str] = {}
+    for path in ("/genre/movie/list", "/genre/tv/list"):
+        data = tmdb_get(path)
+        for genre in data.get("genres", []):
+            genre_map[genre["id"]] = genre["name"]
+
+    _GENRE_MAP = genre_map
+    return genre_map

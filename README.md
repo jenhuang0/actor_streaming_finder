@@ -81,9 +81,13 @@ python3 -m http.server 5500
 
 Then open `http://127.0.0.1:5500/`. Search box → picks an exact match
 automatically, shows a "did you mean" / disambiguation list otherwise →
-results grouped by platform, collapsible, with a cache indicator. A
-first-time (uncached) lookup for a prolific actor can take 20-30s — the page
-says so after a few seconds rather than looking frozen.
+results as a Netflix-style poster grid, grouped by platform (major platforms —
+Netflix, Disney+, HBO, Amazon Prime Video, Hulu, Apple TV, Paramount+,
+Peacock — pinned first, rest sorted by title count). Hover a poster for
+genre/rating/synopsis, shown as an overlay on the card itself. A first-time
+(uncached) lookup for a prolific actor can take 20-30s — a spinner + status
+text says so after a few seconds rather than looking frozen. Titles without a
+poster fall back to the actor's own photo rather than a broken image.
 
 ### Cache
 
