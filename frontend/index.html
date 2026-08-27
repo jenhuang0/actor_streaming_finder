@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>Actor Streaming Finder</title>
+<title>Actor/Actress Streaming Finder</title>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
   :root {
@@ -70,12 +70,27 @@
     border: 1px solid var(--border);
   }
   #status {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
     color: var(--muted);
     font-size: 0.9rem;
     min-height: 1.2rem;
     margin-bottom: 1rem;
   }
   #status.error { color: #c0392b; }
+  .spinner {
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+    flex-shrink: 0;
+  }
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
   .candidate-list {
     display: flex;
     flex-direction: column;
@@ -145,7 +160,7 @@
 </head>
 <body>
 <main>
-  <h1>🎬 Actor Streaming Finder</h1>
+  <h1>🎬 Actor/Actress Streaming Finder</h1>
   <p class="subtitle">Search an actor, see which streaming platform has their work.</p>
 
   <form id="search-form">
@@ -175,9 +190,11 @@
   const candidatesEl = document.getElementById("candidates");
   const resultsEl = document.getElementById("results");
 
-  function setStatus(text, isError = false) {
-    statusEl.textContent = text;
-    statusEl.className = isError ? "error" : "";
+  function setStatus(text, { error = false, loading = false } = {}) {
+    statusEl.innerHTML = loading
+      ? `<span class="spinner"></span><span>${text}</span>`
+      : text;
+    statusEl.className = error ? "error" : "";
   }
 
   function clearOutput() {
@@ -191,6 +208,37 @@
       throw new Error(`API error ${res.status} on ${path}`);
     }
     return res.json();
+  }
+
+  // Major platforms people actually think of first, shown ahead of the long
+  // tail of channel add-ons (e.g. "HBO Max Amazon Channel") and niche
+  // services. Matched by substring so variants of the same brand
+  // ("Netflix Standard with Ads", "Paramount+ Amazon Channel") group
+  // together. Anything not on this list keeps the old behavior: sorted by
+  // how many titles it has.
+  const PLATFORM_PRIORITY = [
+    "netflix",
+    "disney",
+    "hbo",
+    "amazon prime video",
+    "hulu",
+    "apple tv",
+    "paramount",
+    "peacock",
+  ];
+
+  function platformRank(providerName) {
+    const lower = providerName.toLowerCase();
+    const idx = PLATFORM_PRIORITY.findIndex((brand) => lower.includes(brand));
+    return idx === -1 ? PLATFORM_PRIORITY.length : idx;
+  }
+
+  function sortProviders(entries) {
+    return entries.slice().sort((a, b) => {
+      const rankDiff = platformRank(a[0]) - platformRank(b[0]);
+      if (rankDiff !== 0) return rankDiff;
+      return b[1].length - a[1].length; // within a tier, bigger catalogue first
+    });
   }
 
   function renderCandidates(people, heading) {
@@ -219,7 +267,7 @@
 
   async function loadWorks(personId, personName) {
     clearOutput();
-    setStatus(`Loading ${personName}'s titles...`);
+    setStatus(`Loading ${personName}'s titles...`, { loading: true });
     const region = regionSelect.value;
 
     // A prolific actor can mean 100+ underlying TMDb calls on a cache miss
@@ -228,7 +276,8 @@
     const slowNotice = setTimeout(() => {
       setStatus(
         `Still loading ${personName}'s titles — actors with a lot of credits ` +
-          `can take up to 30s on a first (uncached) lookup...`
+          `can take up to 30s on a first (uncached) lookup...`,
+        { loading: true }
       );
     }, 4000);
 
@@ -238,9 +287,7 @@
       const cacheNote = data.from_cache ? " (from cache)" : "";
       setStatus(`Found ${data.total_titles} titles in region ${data.region}${cacheNote}.`);
 
-      const providers = Object.entries(data.by_provider).sort(
-        (a, b) => b[1].length - a[1].length
-      );
+      const providers = sortProviders(Object.entries(data.by_provider));
 
       if (providers.length === 0) {
         resultsEl.innerHTML = `<p>No streaming (flatrate) availability found in ${data.region}.</p>`;
@@ -268,7 +315,7 @@
       }
     } catch (err) {
       clearTimeout(slowNotice);
-      setStatus(err.message, true);
+      setStatus(err.message, { error: true });
     }
   }
 
@@ -278,7 +325,7 @@
     const name = nameInput.value.trim();
     if (!name) return;
 
-    setStatus(`Searching for "${name}"...`);
+    setStatus(`Searching for "${name}"...`, { loading: true });
 
     try {
       const data = await apiGet(`/search/actor?name=${encodeURIComponent(name)}`);
@@ -292,12 +339,12 @@
         setStatus(`No exact match for "${name}".`);
         renderCandidates(data.suggestions, "Did you mean:");
       } else {
-        setStatus(`No person found for "${name}".`, true);
+        setStatus(`No person found for "${name}".`, { error: true });
       }
     } catch (err) {
       setStatus(
         `${err.message} — is the backend running? (cd backend && uvicorn main:app --reload)`,
-        true
+        { error: true }
       );
     }
   });
