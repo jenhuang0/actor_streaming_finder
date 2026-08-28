@@ -87,11 +87,15 @@ otherwise → once an actor is loaded, their photo + name fill the hero, and
 results render below as a Netflix-style poster grid, grouped by platform
 (major platforms — Netflix, Disney+, HBO, Amazon Prime Video, Hulu, Apple TV,
 Paramount+, Peacock — pinned first, rest sorted by title count). Hover a
-poster for genre/rating/synopsis, shown as an overlay on the card itself. A
-first-time (uncached) lookup for a prolific actor can take 20-30s — a spinner
-+ status text says so after a few seconds rather than looking frozen. Titles
-without a poster fall back to the actor's own photo rather than a broken
-image.
+poster for genre/rating/synopsis, shown as an overlay on the card itself;
+click it to open a detail modal with the full synopsis (the hover overlay
+clamps to 4 lines). A first-time (uncached) lookup for a prolific actor can
+take 20-30s — a spinner + status text says so after a few seconds rather than
+looking frozen. Titles without a poster fall back to the actor's own photo
+rather than a broken image. The hero banner only expands to its full height
+once an actor is actually loaded — the search bar/title stay compact
+otherwise (initial state, or mid-disambiguation) instead of leaving a big
+empty gap above the candidate list.
 
 ### Cache
 
