@@ -79,15 +79,19 @@ cd frontend
 python3 -m http.server 5500
 ```
 
-Then open `http://127.0.0.1:5500/`. Search box → picks an exact match
-automatically, shows a "did you mean" / disambiguation list otherwise →
-results as a Netflix-style poster grid, grouped by platform (major platforms —
-Netflix, Disney+, HBO, Amazon Prime Video, Hulu, Apple TV, Paramount+,
-Peacock — pinned first, rest sorted by title count). Hover a poster for
-genre/rating/synopsis, shown as an overlay on the card itself. A first-time
-(uncached) lookup for a prolific actor can take 20-30s — a spinner + status
-text says so after a few seconds rather than looking frozen. Titles without a
-poster fall back to the actor's own photo rather than a broken image.
+Then open `http://127.0.0.1:5500/`. The title/search bar float over a
+full-bleed hero banner (Netflix-style — the banner reaches the true top of
+the page rather than sitting below a separate header). Search box → picks an
+exact match automatically, shows a "did you mean" / disambiguation list
+otherwise → once an actor is loaded, their photo + name fill the hero, and
+results render below as a Netflix-style poster grid, grouped by platform
+(major platforms — Netflix, Disney+, HBO, Amazon Prime Video, Hulu, Apple TV,
+Paramount+, Peacock — pinned first, rest sorted by title count). Hover a
+poster for genre/rating/synopsis, shown as an overlay on the card itself. A
+first-time (uncached) lookup for a prolific actor can take 20-30s — a spinner
++ status text says so after a few seconds rather than looking frozen. Titles
+without a poster fall back to the actor's own photo rather than a broken
+image.
 
 ### Cache
 

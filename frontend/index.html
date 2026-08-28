@@ -25,7 +25,7 @@
   main {
     max-width: 1100px;
     margin: 0 auto;
-    padding: 2.5rem 1.5rem 4rem;
+    padding: 0 1.5rem 4rem;
   }
   h1 {
     font-size: 1.5rem;
@@ -148,28 +148,93 @@
     font-size: 0.82rem;
   }
 
-  /* Actor header */
-  #person-header {
+  /* Actor hero — full-bleed like a Netflix title banner, reaching the true
+     top of the page. Breaks out of <main>'s max-width via the classic
+     negative-margin trick rather than restructuring the DOM. TMDb has no
+     wide "backdrop" photo for people (only a portrait), so the photo stays
+     at its own aspect ratio and sits on the right as a fixed-width panel —
+     NOT stretched via `background-size: cover` across the full banner
+     width, which (found while testing) forces a portrait image to blow up
+     and crop down to just a sliver of hairline. A dark gradient fades it
+     into the left side where the title/search bar (floating on top of the
+     hero, like Netflix's own transparent nav bar) and the actor name sit. */
+  #hero {
+    position: relative;
+    width: 100vw;
+    margin-left: calc(50% - 50vw);
+    margin-right: calc(50% - 50vw);
+    height: clamp(400px, 58vh, 800px);
+    margin-bottom: 2rem;
+    background-color: var(--bg-raised);
+    overflow: hidden;
     display: flex;
-    align-items: center;
-    gap: 0.9rem;
-    margin-bottom: 1.5rem;
+    flex-direction: column;
+    justify-content: space-between;
   }
-  #person-header img, #person-header .avatar-fallback {
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
+  #hero .hero-photo {
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: 100%;
+    width: 36%;
+    min-width: 300px;
     object-fit: cover;
-    background: linear-gradient(135deg, var(--red), #6b0710);
+    object-position: center 45%;
+    /* soft top vignette — img can't take ::before, so fade via mask instead */
+    -webkit-mask-image: linear-gradient(to bottom, transparent, black 12%);
+    mask-image: linear-gradient(to bottom, transparent, black 12%);
   }
-  #person-header .avatar-fallback {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-weight: 700;
+  #hero::before {
+    /* left-to-right dark fade so text stays legible over the photo, and so
+       the photo's right edge (fixed-width panel) blends into the banner
+       instead of ending with a hard vertical line */
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      to right,
+      var(--bg) 0%,
+      rgba(14, 14, 14, 0.85) 38%,
+      rgba(14, 14, 14, 0.35) 58%,
+      rgba(14, 14, 14, 0.05) 78%
+    );
   }
-  #person-header h2 { margin: 0; font-size: 1.2rem; }
-  #person-header .meta { color: var(--muted); font-size: 0.85rem; }
+  #hero::after {
+    /* fade the bottom edge into the page background so the row grid below
+       doesn't feel like it starts with a hard cut */
+    content: "";
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    height: 35%;
+    background: linear-gradient(to bottom, transparent, var(--bg));
+  }
+  #hero .hero-topbar {
+    position: relative;
+    z-index: 1;
+    padding: 1.75rem clamp(1.5rem, 6vw, 4.5rem) 0;
+  }
+  #hero .hero-topbar form,
+  #hero .hero-topbar #status {
+    max-width: 640px;
+  }
+  #hero .hero-content {
+    position: relative;
+    z-index: 1;
+    padding: 0 clamp(1.5rem, 6vw, 4.5rem) 3.5rem;
+    max-width: 640px;
+  }
+  #hero h2 {
+    margin: 0 0 0.6rem;
+    font-size: clamp(2.2rem, 5vw, 3.4rem);
+    font-weight: 800;
+    line-height: 1.05;
+    text-shadow: 0 2px 12px rgba(0,0,0,0.6);
+  }
+  #hero .meta {
+    color: #e6e6e6;
+    font-size: 1.05rem;
+    text-shadow: 0 1px 6px rgba(0,0,0,0.6);
+  }
 
   /* Provider rows */
   .provider-row {
@@ -299,23 +364,32 @@
 </head>
 <body>
 <main>
-  <h1><span class="brand">🎬</span> Actor/Actress Streaming Finder</h1>
-  <p class="subtitle">Search an actor or actress, see which streaming platform has their work.</p>
+  <div id="hero">
+    <img id="hero-photo" class="hero-photo" alt="" style="display:none" />
+    <div class="hero-topbar">
+      <h1><span class="brand">🎬</span> Actor/Actress Streaming Finder</h1>
+      <p class="subtitle">Search an actor or actress, see which streaming platform has their work.</p>
 
-  <form id="search-form">
-    <input type="text" id="name-input" placeholder="Actor/actress name, e.g. Tom Hanks" autocomplete="off" required />
-    <select id="region-select">
-      <option value="US">US</option>
-      <option value="TW">TW</option>
-      <option value="JP">JP</option>
-      <option value="GB">GB</option>
-    </select>
-    <button type="submit">Search</button>
-  </form>
+      <form id="search-form">
+        <input type="text" id="name-input" placeholder="Actor/actress name, e.g. Tom Hanks" autocomplete="off" required />
+        <select id="region-select">
+          <option value="US">US</option>
+          <option value="TW">TW</option>
+          <option value="JP">JP</option>
+          <option value="GB">GB</option>
+        </select>
+        <button type="submit">Search</button>
+      </form>
 
-  <div id="status"></div>
+      <div id="status"></div>
+    </div>
+    <div id="hero-content" class="hero-content" style="display:none">
+      <h2 id="hero-name"></h2>
+      <div class="meta" id="hero-meta"></div>
+    </div>
+  </div>
+
   <div id="candidates" class="candidate-list"></div>
-  <div id="person-header" style="display:none"></div>
   <div id="results"></div>
 </main>
 
@@ -324,13 +398,17 @@
   const API_BASE = "http://127.0.0.1:8000";
   const POSTER_BASE = "https://image.tmdb.org/t/p/w342";
   const PROFILE_BASE = "https://image.tmdb.org/t/p/w185";
+  const PROFILE_HERO_BASE = "https://image.tmdb.org/t/p/original"; // full-bleed hero needs real resolution, not a capped size
 
   const form = document.getElementById("search-form");
   const nameInput = document.getElementById("name-input");
   const regionSelect = document.getElementById("region-select");
   const statusEl = document.getElementById("status");
   const candidatesEl = document.getElementById("candidates");
-  const personHeaderEl = document.getElementById("person-header");
+  const heroPhotoEl = document.getElementById("hero-photo");
+  const heroContentEl = document.getElementById("hero-content");
+  const heroNameEl = document.getElementById("hero-name");
+  const heroMetaEl = document.getElementById("hero-meta");
   const resultsEl = document.getElementById("results");
 
   function setStatus(text, { error = false, loading = false } = {}) {
@@ -343,8 +421,11 @@
   function clearOutput() {
     candidatesEl.innerHTML = "";
     resultsEl.innerHTML = "";
-    personHeaderEl.style.display = "none";
-    personHeaderEl.innerHTML = "";
+    heroPhotoEl.style.display = "none";
+    heroPhotoEl.src = "";
+    heroContentEl.style.display = "none";
+    heroNameEl.textContent = "";
+    heroMetaEl.textContent = "";
   }
 
   async function apiGet(path) {
@@ -500,14 +581,17 @@
       setStatus(`Found ${data.total_titles} titles in region ${data.region}${cacheNote}.`);
 
       const actorProfilePath = data.person.profile_path || profilePathHint;
-      personHeaderEl.style.display = "flex";
-      personHeaderEl.innerHTML = `
-        ${avatarHtml(data.person.name, actorProfilePath, 56)}
-        <div>
-          <h2>${data.person.name}</h2>
-          <div class="meta">${data.total_titles} titles · region ${data.region}${cacheNote}</div>
-        </div>
-      `;
+      if (actorProfilePath) {
+        heroPhotoEl.src = `${PROFILE_HERO_BASE}${actorProfilePath}`;
+        heroPhotoEl.alt = data.person.name;
+        heroPhotoEl.style.display = "block";
+      } else {
+        heroPhotoEl.style.display = "none";
+        heroPhotoEl.src = "";
+      }
+      heroContentEl.style.display = "block";
+      heroNameEl.textContent = data.person.name;
+      heroMetaEl.textContent = `${data.total_titles} titles · region ${data.region}${cacheNote}`;
 
       const providers = sortProviders(Object.entries(data.by_provider));
 
