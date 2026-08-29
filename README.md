@@ -8,9 +8,8 @@ Full spec: see `docs/spec.md`.
 
 ## Status
 
-Phase 1, step 3 — SQLite caches an actor's titles/providers for 24h (per
-region) so repeat lookups don't re-hit TMDb. Postgres migration not needed
-yet at this scale.
+Phase 1 complete (script → API → cache → frontend). Phase 2 — LLM chat
+recommendations — is in, using Gemini instead of Claude (see below).
 
 ## Project structure
 
@@ -20,8 +19,9 @@ backend/
 ├── db.py              # SQLite schema + CRUD (schema matches docs/spec.md section 2)
 ├── cached_lookup.py   # cache-aware wrapper: serves from db.py on a hit,
 │                       # calls tmdb_client + persists on a miss
-├── cli.py              # terminal script, built on cached_lookup + tmdb_client
-└── main.py             # FastAPI app, built on cached_lookup + tmdb_client
+├── gemini_client.py    # Gemini API (Phase 2 chat recommendations)
+├── cli.py               # terminal script, built on cached_lookup + tmdb_client
+└── main.py              # FastAPI app, built on cached_lookup + tmdb_client + gemini_client
 frontend/
 └── index.html          # plain HTML/JS, calls the API directly (no build step yet)
 docs/
@@ -43,6 +43,9 @@ cp .env.example .env   # then fill in your TMDb API key / read access token
 
 Get a TMDb API key/token at https://www.themoviedb.org/settings/api (free,
 no monthly fee).
+
+Get a free Gemini API key at https://aistudio.google.com/apikey (no billing
+required) for the chat recommendation feature.
 
 ## Usage
 
@@ -66,6 +69,10 @@ uvicorn main:app --reload
   mean" suggestions if there's no exact match
 - `GET /actor/{id}/works?region=US` — that actor's titles grouped by
   streaming platform. Response includes `"from_cache": true/false`.
+- `GET /actor/{id}/chat?query=...&region=US` — natural-language
+  recommendation from that actor's filmography (Gemini, structured JSON
+  output). Latency is inconsistent on the free tier — a few seconds to
+  2+ minutes observed in testing, especially under rapid repeated requests.
 - Interactive docs at `http://127.0.0.1:8000/docs`
 
 ### Frontend
@@ -95,7 +102,14 @@ looking frozen. Titles without a poster fall back to the actor's own photo
 rather than a broken image. The hero banner only expands to its full height
 once an actor is actually loaded — the search bar/title stay compact
 otherwise (initial state, or mid-disambiguation) instead of leaving a big
-empty gap above the candidate list.
+empty gap above the candidate list. Once an actor is loaded, a chat box
+("ask, e.g. 'something darkly comedic'") appears above the grid — Gemini
+picks 1-3 titles from that actor's filmography with a reason each, poster
+thumbnail included where available. Handles Gemini's inconsistent free-tier
+latency with a "still thinking" notice after 6s, and a request-token guard
+so a slow response from an earlier question can never overwrite a newer
+one's result (found and fixed during testing — this was a real race
+condition, not hypothetical).
 
 ### Cache
 
@@ -138,12 +152,17 @@ instead of debugging the API, the caching, and the UI all at once.
    something you could actually hand to a non-technical friend and have
    them use to decide "is it worth subscribing to Netflix for this actor?"
 
-5. **Feature 1 (LLM chat recommendations)** and **Feature 2
-   (filter-bubble-breaking discovery)**, once the core lookup is stable.
-   *Why:* steps 1–4 only answer "where can I watch everything this actor's
-   been in." These two features are what the one-line summary in
-   `docs/spec.md` is actually about — Feature 1 narrows "everything" down to
-   what fits your mood right now; Feature 2 deliberately surfaces
-   related-but-different titles instead of more of the same, so the tool
-   does more than replicate what a streaming platform's own recommendation
-   algorithm already does.
+5. ✅ **Feature 1 (LLM chat recommendations)** — uses **Gemini** (`gemini-3.7-flash`,
+   free tier) instead of the spec's original Claude choice, purely for cost:
+   Claude runs ~$0.01-0.06/query at this prompt size (a ~100-title
+   filmography as context), Gemini's free tier avoids that for the same task.
+   *Why this feature at all:* steps 1–4 only answer "where can I watch
+   everything this actor's been in." Feature 1 narrows "everything" down to
+   what fits your mood right now.
+
+6. **Feature 2 (filter-bubble-breaking discovery)** — not started. Deliberately
+   surfaces related-but-different titles instead of more of the same, so the
+   tool does more than replicate a streaming platform's own recommendation
+   algorithm. Candidate for a LangGraph multi-node pipeline (intent → slot-filling
+   → parallel retrieval → MMR ranking → hallucination-checking validator) —
+   see the Notion project page's "Future ideas" section for the full sketch.

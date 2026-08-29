@@ -250,6 +250,66 @@
     text-shadow: 0 1px 6px rgba(0,0,0,0.6);
   }
 
+  /* Chat recommendation section (Phase 2 — Gemini) */
+  .chat-section {
+    background: linear-gradient(135deg, var(--bg-raised) 0%, #240609 130%);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1.2rem 1.4rem;
+    margin-bottom: 2rem;
+  }
+  .chat-section form {
+    margin-bottom: 0;
+  }
+  #chat-status {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+    min-height: 1.1rem;
+    margin-top: 0.6rem;
+  }
+  #chat-status.error { color: #ff6b6b; }
+  .chat-results {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    margin-top: 0.9rem;
+  }
+  .chat-result-card {
+    display: flex;
+    gap: 0.75rem;
+    padding: 0.6rem;
+    background: var(--bg-card);
+    border-radius: 8px;
+    align-items: center;
+  }
+  .chat-result-card img, .chat-result-card .placeholder {
+    flex: 0 0 52px;
+    width: 52px;
+    height: 78px;
+    border-radius: 4px;
+    object-fit: cover;
+    background: linear-gradient(160deg, #3a0409, var(--bg-card) 70%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.6rem;
+    text-align: center;
+    padding: 2px;
+  }
+  .chat-result-card .name {
+    font-weight: 700;
+    font-size: 0.92rem;
+    margin-bottom: 0.2rem;
+  }
+  .chat-result-card .reason {
+    color: var(--muted);
+    font-size: 0.82rem;
+    line-height: 1.35;
+  }
+
   /* Provider rows */
   .provider-row {
     margin-bottom: 1.75rem;
@@ -494,6 +554,16 @@
   </div>
 
   <div id="candidates" class="candidate-list"></div>
+
+  <div id="chat-section" class="chat-section" style="display:none">
+    <form id="chat-form">
+      <input type="text" id="chat-input" placeholder='Ask, e.g. "something darkly comedic"' autocomplete="off" required />
+      <button type="submit">Ask</button>
+    </form>
+    <div id="chat-status"></div>
+    <div id="chat-results"></div>
+  </div>
+
   <div id="results"></div>
 </main>
 
@@ -534,11 +604,29 @@
   const modalRatingEl = document.getElementById("modal-rating");
   const modalGenresEl = document.getElementById("modal-genres");
   const modalOverviewEl = document.getElementById("modal-overview");
+  const chatSectionEl = document.getElementById("chat-section");
+  const chatFormEl = document.getElementById("chat-form");
+  const chatInputEl = document.getElementById("chat-input");
+  const chatStatusEl = document.getElementById("chat-status");
+  const chatResultsEl = document.getElementById("chat-results");
 
   // Cards are built from HTML strings (see titleCardHtml), so each card
   // gets a data-idx pointing back into this array rather than trying to
   // re-serialize the full title object into the DOM as an attribute.
   let cardData = [];
+
+  // Set once an actor's works load, used by the chat feature (Phase 2) so
+  // it knows who/where to ask about, and can show a poster thumbnail next
+  // to each recommendation without a second API round-trip.
+  let currentPerson = null; // { id, name, profilePath }
+  let currentRegion = "US";
+  let titleLookup = {}; // name -> title card object (poster_path, overview, ...)
+
+  // Bumped on every chat request and on clearOutput(); a response only
+  // renders if it's still the most recent one — see the chat submit
+  // handler below for why this matters (Gemini free-tier latency varies
+  // wildly, so responses can arrive out of order).
+  let chatRequestToken = 0;
 
   function setStatus(text, { error = false, loading = false } = {}) {
     statusEl.innerHTML = loading
@@ -557,6 +645,14 @@
     heroNameEl.textContent = "";
     heroMetaEl.textContent = "";
     cardData = [];
+    currentPerson = null;
+    titleLookup = {};
+    chatRequestToken++; // invalidate any in-flight chat request from the previous actor
+    chatSectionEl.style.display = "none";
+    chatInputEl.value = "";
+    chatStatusEl.textContent = "";
+    chatStatusEl.className = "";
+    chatResultsEl.innerHTML = "";
   }
 
   function openModal(entry) {
@@ -768,6 +864,14 @@
       heroNameEl.textContent = data.person.name;
       heroMetaEl.textContent = `${data.total_titles} titles · region ${data.region}${cacheNote}`;
 
+      currentPerson = { id: data.person.id, name: data.person.name, profilePath: actorProfilePath };
+      currentRegion = data.region;
+      titleLookup = {};
+      for (const titles of [...Object.values(data.by_provider), data.not_streaming || []]) {
+        for (const t of titles) titleLookup[t.name] = t;
+      }
+      chatSectionEl.style.display = "block";
+
       const providers = sortProviders(Object.entries(data.by_provider));
 
       if (providers.length === 0) {
@@ -797,6 +901,68 @@
       setStatus(err.message, { error: true });
     }
   }
+
+  function setChatStatus(text, { error = false, loading = false } = {}) {
+    chatStatusEl.innerHTML = loading ? `<span class="spinner"></span><span>${text}</span>` : text;
+    chatStatusEl.className = error ? "error" : "";
+  }
+
+  function chatResultCardHtml(rec) {
+    const title = titleLookup[rec.title];
+    let imageHtml;
+    if (title && title.poster_path) {
+      imageHtml = `<img src="${POSTER_BASE}${title.poster_path}" alt="${rec.title}" loading="lazy" />`;
+    } else if (currentPerson && currentPerson.profilePath) {
+      imageHtml = `<img src="${PROFILE_BASE}${currentPerson.profilePath}" alt="${currentPerson.name}" loading="lazy" />`;
+    } else {
+      imageHtml = `<div class="placeholder">${rec.title}</div>`;
+    }
+    return `
+      <div class="chat-result-card">
+        ${imageHtml}
+        <div>
+          <div class="name">${rec.title}</div>
+          <div class="reason">${rec.reason}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  chatFormEl.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!currentPerson) return;
+    const query = chatInputEl.value.trim();
+    if (!query) return;
+
+    const myToken = ++chatRequestToken;
+
+    chatResultsEl.innerHTML = "";
+    setChatStatus("Thinking...", { loading: true });
+
+    // Gemini's free-tier latency varies a lot — some queries answer in a
+    // couple seconds, others took 45s+ in testing. Without this, a slow one
+    // looks identical to a frozen page.
+    const slowNotice = setTimeout(() => {
+      if (myToken !== chatRequestToken) return;
+      setChatStatus("Still thinking — this can take up to a minute on the free tier...", {
+        loading: true,
+      });
+    }, 6000);
+
+    try {
+      const data = await apiGet(
+        `/actor/${currentPerson.id}/chat?region=${currentRegion}&query=${encodeURIComponent(query)}`
+      );
+      clearTimeout(slowNotice);
+      if (myToken !== chatRequestToken) return; // a newer question was already asked — drop this stale response
+      setChatStatus("");
+      chatResultsEl.innerHTML = data.recommendations.map(chatResultCardHtml).join("");
+    } catch (err) {
+      clearTimeout(slowNotice);
+      if (myToken !== chatRequestToken) return;
+      setChatStatus(err.message, { error: true });
+    }
+  });
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
