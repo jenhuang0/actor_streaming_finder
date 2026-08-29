@@ -284,6 +284,11 @@
     background: var(--bg-card);
     border-radius: 8px;
     align-items: center;
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }
+  .chat-result-card:hover {
+    background: #2a2a2a;
   }
   .chat-result-card img, .chat-result-card .placeholder {
     flex: 0 0 52px;
@@ -679,12 +684,14 @@
     modalOverlayEl.style.display = "none";
   }
 
-  resultsEl.addEventListener("click", (e) => {
-    const card = e.target.closest(".title-card");
+  function cardClickHandler(e) {
+    const card = e.target.closest(".title-card, .chat-result-card");
     if (!card) return;
     const entry = cardData[card.dataset.idx];
     if (entry) openModal(entry);
-  });
+  }
+  resultsEl.addEventListener("click", cardClickHandler);
+  chatResultsEl.addEventListener("click", cardClickHandler);
 
   modalOverlayEl.querySelector(".modal-close").addEventListener("click", closeModal);
   modalOverlayEl.addEventListener("click", (e) => {
@@ -917,17 +924,32 @@
   }
 
   function chatResultCardHtml(rec) {
-    const title = titleLookup[rec.title];
+    // titleLookup has the real TMDb data (poster/overview/genres/rating) for
+    // this title, built during loadWorks. Gemini is constrained to only
+    // recommend titles from that same list, so this should always hit —
+    // but fall back to a minimal stand-in (using the reason as the
+    // "overview") rather than breaking the modal if it somehow doesn't.
+    const title = titleLookup[rec.title] || { name: rec.title, overview: rec.reason };
     let imageHtml;
-    if (title && title.poster_path) {
+    if (title.poster_path) {
       imageHtml = `<img src="${POSTER_BASE}${title.poster_path}" alt="${rec.title}" loading="lazy" />`;
     } else if (currentPerson && currentPerson.profilePath) {
       imageHtml = `<img src="${PROFILE_BASE}${currentPerson.profilePath}" alt="${currentPerson.name}" loading="lazy" />`;
     } else {
       imageHtml = `<div class="placeholder">${rec.title}</div>`;
     }
+
+    // Same cardData + data-idx mechanism the poster grid uses (see
+    // titleCardHtml) so clicking a chat result opens the identical detail
+    // modal — one click handler, one modal, no separate code path.
+    const idx = cardData.push({
+      title,
+      actorName: currentPerson ? currentPerson.name : "",
+      actorProfilePath: currentPerson ? currentPerson.profilePath : null,
+    }) - 1;
+
     return `
-      <div class="chat-result-card">
+      <div class="chat-result-card" data-idx="${idx}">
         ${imageHtml}
         <div>
           <div class="name">${rec.title}</div>
