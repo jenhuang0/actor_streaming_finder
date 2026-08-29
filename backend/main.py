@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from cached_lookup import get_actor_works
 from gemini_client import ConfigError as GeminiConfigError
-from gemini_client import recommend_titles
+from gemini_client import RateLimitError, recommend_titles
 from tmdb_client import ConfigError, get_person, search_person, suggest_people
 
 app = FastAPI(title="Actor Streaming Finder API")
@@ -121,6 +121,8 @@ def actor_chat(person_id: int, query: str, region: str = "US"):
         recommendations = recommend_titles(person["name"], all_titles, query)
     except GeminiConfigError as e:
         raise HTTPException(status_code=500, detail=str(e))
+    except RateLimitError as e:
+        raise HTTPException(status_code=429, detail=str(e))
 
     return {"person": {"id": person["id"], "name": person["name"]}, "query": query, "recommendations": recommendations}
 

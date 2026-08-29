@@ -105,11 +105,13 @@ otherwise (initial state, or mid-disambiguation) instead of leaving a big
 empty gap above the candidate list. Once an actor is loaded, a chat box
 ("ask, e.g. 'something darkly comedic'") appears above the grid — Gemini
 picks 1-3 titles from that actor's filmography with a reason each, poster
-thumbnail included where available. Handles Gemini's inconsistent free-tier
-latency with a "still thinking" notice after 6s, and a request-token guard
-so a slow response from an earlier question can never overwrite a newer
-one's result (found and fixed during testing — this was a real race
-condition, not hypothetical).
+thumbnail included where available. Handles slow/rate-limited requests with
+a "still thinking" notice after 6s, and a request-token guard so a slow
+response from an earlier question can never overwrite a newer one's result
+(found and fixed during testing — this was a real race condition, not
+hypothetical). The exact prompt sent to Gemini, and its raw response, print
+to the terminal running `uvicorn` on every request — useful for seeing
+what's actually happening, not meant as production logging.
 
 ### Cache
 
@@ -152,10 +154,15 @@ instead of debugging the API, the caching, and the UI all at once.
    something you could actually hand to a non-technical friend and have
    them use to decide "is it worth subscribing to Netflix for this actor?"
 
-5. ✅ **Feature 1 (LLM chat recommendations)** — uses **Gemini** (`gemini-3.7-flash`,
+5. ✅ **Feature 1 (LLM chat recommendations)** — uses **Gemini** (`gemini-3.5-flash-lite`,
    free tier) instead of the spec's original Claude choice, purely for cost:
    Claude runs ~$0.01-0.06/query at this prompt size (a ~100-title
    filmography as context), Gemini's free tier avoids that for the same task.
+   Started on `gemini-3.7-flash`, switched to the Lite tier after burning
+   through its 20-requests/day quota during development — Lite is explicitly
+   positioned by Google for high-throughput/cost-efficient use, and testing
+   confirmed the same structured-output recommendation flow works correctly
+   on it.
    *Why this feature at all:* steps 1–4 only answer "where can I watch
    everything this actor's been in." Feature 1 narrows "everything" down to
    what fits your mood right now.

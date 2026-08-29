@@ -697,7 +697,16 @@
   async function apiGet(path) {
     const res = await fetch(`${API_BASE}${path}`);
     if (!res.ok) {
-      throw new Error(`API error ${res.status} on ${path}`);
+      // FastAPI's HTTPException body is {"detail": "..."} — surface that
+      // actual message (e.g. "Gemini free-tier quota exceeded...") instead
+      // of just the status code, which tells the user nothing actionable.
+      let detail = null;
+      try {
+        detail = (await res.json()).detail;
+      } catch {
+        // body wasn't JSON — fall through to the generic message
+      }
+      throw new Error(detail || `API error ${res.status} on ${path}`);
     }
     return res.json();
   }
