@@ -8,8 +8,9 @@ Full spec: see `docs/spec.md`.
 
 ## Status
 
-Phase 1 complete (script → API → cache → frontend). Phase 2 — LLM chat
-recommendations — is in, using Gemini instead of Claude (see below).
+Phase 1 (script → API → cache → frontend), Phase 2 (LLM chat
+recommendations, Gemini), and Phase 3 (filter-bubble-breaking discovery,
+LangGraph) are all in.
 
 ## Project structure
 
@@ -19,9 +20,10 @@ backend/
 ├── db.py              # SQLite schema + CRUD (schema matches docs/spec.md section 2)
 ├── cached_lookup.py   # cache-aware wrapper: serves from db.py on a hit,
 │                       # calls tmdb_client + persists on a miss
-├── gemini_client.py    # Gemini API (Phase 2 chat recommendations)
-├── cli.py               # terminal script, built on cached_lookup + tmdb_client
-└── main.py              # FastAPI app, built on cached_lookup + tmdb_client + gemini_client
+├── gemini_client.py     # Gemini API (Phase 2 chat recommendations)
+├── discovery_graph.py    # Phase 3 — LangGraph pipeline (see below)
+├── cli.py                 # terminal script, built on cached_lookup + tmdb_client
+└── main.py                # FastAPI app — cached_lookup + tmdb_client + gemini_client + discovery_graph
 frontend/
 └── index.html          # plain HTML/JS, calls the API directly (no build step yet)
 docs/
@@ -73,6 +75,12 @@ uvicorn main:app --reload
   recommendation from that actor's filmography (Gemini, structured JSON
   output). Latency is inconsistent on the free tier — a few seconds to
   2+ minutes observed in testing, especially under rapid repeated requests.
+- `GET /actor/{id}/discover?query=...&region=US` — "break out of the
+  bubble": recommends OTHER people's work, not this actor's, bridged via
+  shared keywords or the seed title's director. `query` is optional —
+  empty means pick the actor's highest-rated title as the seed with no
+  specific angle. Slower than the other endpoints (own fresh TMDb calls
+  for keywords/credits/discover, not cached) — see Phase 3 below.
 - Interactive docs at `http://127.0.0.1:8000/docs`
 
 ### Frontend
@@ -113,12 +121,56 @@ hypothetical). The exact prompt sent to Gemini, and its raw response, print
 to the terminal running `uvicorn` on every request — useful for seeing
 what's actually happening, not meant as production logging.
 
+Once an actor is loaded, a "🔀 More Like This — From Other Actors & Directors"
+section (Phase 3)
+appears below the chat box — an optional query (or blank for "surprise me")
+runs a 6-node LangGraph pipeline and shows the seed title it branched from
+plus up to 5 recommendations, each with a real reason ("shares themes with
+X: sniper, gangster" or "directed by Y, who also directed X"), provider
+availability, and a click-to-open detail modal (same modal as everywhere
+else). Has its own "still exploring" slow notice and stale-response guard,
+same pattern as chat.
+
 ### Cache
 
 `backend/cache.db` (SQLite, gitignored, created automatically on first run).
 An actor's titles + providers are reused for 24h per region — e.g. `TW` and
 `US` are cached separately for the same actor. Delete the file to force a
-full refresh: `rm backend/cache.db`.
+full refresh: `rm backend/cache.db`. Phase 3's extra TMDb calls (keywords/
+credits/discover) are NOT persisted here — discovery is an occasional
+action, not hit on every page load, so re-fetching per-request was an
+acceptable simplicity tradeoff for v1.
+
+### Phase 3: discovery pipeline
+
+`backend/discovery_graph.py` — a 6-node LangGraph pipeline:
+
+1. **intent** (Gemini) — parses the free-text query into a seed-title hint
+   + 2-4 mood keywords. Skipped entirely if the query is empty (no LLM
+   call spent on nothing).
+2. **select_seed** — picks the actual seed title: the hinted title if it
+   matches one in the filmography; otherwise the title whose
+   overview+genres best match the mood keywords (using data already
+   cached, no extra API calls); otherwise the actor's highest-rated title.
+3. **retrieve_keyword** + **retrieve_collaborator** (parallel, deterministic)
+   — keyword-overlap candidates via TMDb `/discover`, and the seed
+   director's other work via `/person/{id}/combined_credits`, both
+   excluding anything already in the actor's own filmography.
+4. **rank** — real MMR: Jaccard keyword-set similarity to the seed for
+   relevance, a diversity penalty against already-picked results, greedy
+   selection for the top 5.
+5. **validate** — re-confirms no result is in the actor's own filmography
+   (the actual point of a separate validator stage, even though upstream
+   filtering should already guarantee it), fetches real watch/provider
+   availability for the final picks.
+
+Two real bugs found and fixed while testing against live data (not
+hypothetical): seed selection originally ignored the query's mood keywords
+entirely (picked the single highest-rated title regardless of relevance —
+"a heist movie" query picked a SpongeBob documentary as the seed); and a
+non-deterministic tie-break (the underlying SQL query has no `ORDER BY`,
+so which of two equally-scored candidate seeds "won" varied between
+identical calls) — fixed with an explicit rating-then-name tie-break.
 
 ## Roadmap
 
@@ -167,9 +219,11 @@ instead of debugging the API, the caching, and the UI all at once.
    everything this actor's been in." Feature 1 narrows "everything" down to
    what fits your mood right now.
 
-6. **Feature 2 (filter-bubble-breaking discovery)** — not started. Deliberately
-   surfaces related-but-different titles instead of more of the same, so the
-   tool does more than replicate a streaming platform's own recommendation
-   algorithm. Candidate for a LangGraph multi-node pipeline (intent → slot-filling
-   → parallel retrieval → MMR ranking → hallucination-checking validator) —
-   see the Notion project page's "Future ideas" section for the full sketch.
+6. ✅ **Feature 2 (filter-bubble-breaking discovery)** — a 6-node **LangGraph**
+   pipeline (see "Phase 3: discovery pipeline" above). Deliberately
+   recommends OTHER people's work — not this actor's — bridged via shared
+   keywords or a shared director, so the tool does more than replicate a
+   streaming platform's own "more like this" algorithm (which would just
+   suggest more of the same actor/genre). Real MMR ranking (Jaccard keyword
+   similarity + diversity penalty), not a keyword-count heuristic dressed up
+   as MMR.

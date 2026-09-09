@@ -90,12 +90,94 @@ def get_combined_credits(person_id: int) -> list[dict]:
     return titles
 
 
+_AD_TIER_SUFFIXES = (
+    " Standard with Ads",
+    " with Ads",
+)
+
+
+def _normalize_provider_name(name: str) -> str:
+    """TMDb lists ad-supported tiers as separate provider names (e.g.
+    "Netflix Standard with Ads" next to plain "Netflix", or "Amazon Prime
+    Video with Ads" next to "Amazon Prime Video") even though it's the same
+    underlying subscription from a "which platform has this" point of
+    view — fold them back into the base brand so titles don't get
+    fragmented across near-duplicate provider rows."""
+    for suffix in _AD_TIER_SUFFIXES:
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
 def get_flatrate_providers(media_type: str, title_id: int, region: str) -> list[str]:
     """Which platforms this title is available on as a flatrate (subscription)
     offering in the given region."""
     data = tmdb_get(f"/{media_type}/{title_id}/watch/providers")
     region_data = data.get("results", {}).get(region, {})
-    return [p["provider_name"] for p in region_data.get("flatrate", [])]
+    names = [_normalize_provider_name(p["provider_name"]) for p in region_data.get("flatrate", [])]
+
+    # Dedupe while preserving order — normalizing can make two originally-
+    # distinct TMDb entries (e.g. "Netflix" and "Netflix Standard with Ads")
+    # collide into the same name.
+    seen: set[str] = set()
+    result = []
+    for n in names:
+        if n not in seen:
+            seen.add(n)
+            result.append(n)
+    return result
+
+
+def get_keywords(media_type: str, title_id: int) -> list[dict]:
+    """Returns [{"id": ..., "name": ...}, ...] — the id is needed for
+    discover_by_keyword(), the name for display/overlap scoring. TMDb keys
+    this differently for movie vs tv (verified live, not assumed) — movie:
+    {"keywords": [...]}, tv: {"results": [...]}."""
+    data = tmdb_get(f"/{media_type}/{title_id}/keywords")
+    items = data.get("keywords") if media_type == "movie" else data.get("results")
+    return items or []
+
+
+def get_director(media_type: str, title_id: int) -> dict | None:
+    """The first credited director for a title, or None if none listed
+    (some TV entries have no single 'Director' job — e.g. showrunner-style
+    credits — which is a legitimate case to skip, not an error)."""
+    data = tmdb_get(f"/{media_type}/{title_id}/credits")
+    for person in data.get("crew", []):
+        if person.get("job") == "Director":
+            return {"id": person["id"], "name": person["name"]}
+    return None
+
+
+def get_person_directing_credits(person_id: int) -> list[dict]:
+    """A person's directing credits specifically (combined_credits' crew
+    list, filtered) — used to bridge from a seed title's director to their
+    other work. Distinct from get_combined_credits(), which reads 'cast'
+    (an actor's own on-screen roles) — a director's own work lives under
+    'crew', a different list entirely (verified live: J.J. Abrams has 61
+    cast credits from cameos/interviews but his directing work is only in
+    crew)."""
+    data = tmdb_get(f"/person/{person_id}/combined_credits")
+    seen = set()
+    titles = []
+    for item in data.get("crew", []):
+        if item.get("job") != "Director":
+            continue
+        key = (item["id"], item["media_type"])
+        if key in seen:
+            continue
+        seen.add(key)
+        titles.append(item)
+    return titles
+
+
+def discover_by_keyword(media_type: str, keyword_id: int) -> list[dict]:
+    """Titles TMDb's own server-side filter has tagged with this keyword —
+    used as a candidate pool, then re-ranked client-side against the seed's
+    *full* keyword set (see discovery_graph.py) rather than trusting a
+    single keyword match as sufficient on its own."""
+    data = tmdb_get(f"/discover/{media_type}", {"with_keywords": keyword_id})
+    return data.get("results", [])
 
 
 _GENRE_MAP: dict[int, str] | None = None

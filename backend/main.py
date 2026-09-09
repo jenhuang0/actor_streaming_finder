@@ -1,5 +1,5 @@
 """
-Actor Streaming Finder — FastAPI app (Phase 1 + Phase 2)
+Actor Streaming Finder — FastAPI app (Phase 1 + Phase 2 + Phase 3)
 
 Wraps the same TMDb lookup logic used by cli.py behind HTTP endpoints, per
 the architecture in docs/spec.md:
@@ -7,6 +7,9 @@ the architecture in docs/spec.md:
     /search/actor        -> TMDb search/person
     /actor/{id}/works     -> TMDb combined_credits + watch/providers (grouped)
     /actor/{id}/chat      -> build prompt -> Gemini API -> return recommendations
+    /actor/{id}/discover  -> LangGraph pipeline -> break-out-of-the-bubble picks
+                             (other people's work, bridged via shared keywords
+                             or the seed title's director — see discovery_graph.py)
 
 Run locally:
     uvicorn main:app --reload
@@ -16,6 +19,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from cached_lookup import get_actor_works
+from discovery_graph import discover
 from gemini_client import ConfigError as GeminiConfigError
 from gemini_client import RateLimitError, recommend_titles
 from tmdb_client import ConfigError, get_person, search_person, suggest_people
@@ -30,6 +34,20 @@ app.add_middleware(
     allow_methods=["GET"],
     allow_headers=["*"],
 )
+
+
+def _flatten_titles(works: dict) -> list[dict]:
+    """by_provider + not_streaming -> one deduped list (by name). Shared by
+    /chat and /discover — neither cares which platform a title is on, just
+    what exists in the filmography."""
+    seen = set()
+    all_titles = []
+    for titles in [*works["by_provider"].values(), works["not_streaming"]]:
+        for t in titles:
+            if t["name"] not in seen:
+                seen.add(t["name"])
+                all_titles.append(t)
+    return all_titles
 
 
 def _slim_person(person: dict) -> dict:
@@ -102,17 +120,7 @@ def actor_chat(person_id: int, query: str, region: str = "US"):
         raise HTTPException(status_code=404, detail=f"No person with id {person_id}")
 
     works = get_actor_works(person_id, region)
-
-    # Flatten by_provider + not_streaming into one deduped list (by name) —
-    # the recommender doesn't care which platform a title is on, just what
-    # exists in the filmography.
-    seen = set()
-    all_titles = []
-    for titles in [*works["by_provider"].values(), works["not_streaming"]]:
-        for t in titles:
-            if t["name"] not in seen:
-                seen.add(t["name"])
-                all_titles.append(t)
+    all_titles = _flatten_titles(works)
 
     if not all_titles:
         raise HTTPException(status_code=404, detail="No titles found for this actor to recommend from")
@@ -125,6 +133,44 @@ def actor_chat(person_id: int, query: str, region: str = "US"):
         raise HTTPException(status_code=429, detail=str(e))
 
     return {"person": {"id": person["id"], "name": person["name"]}, "query": query, "recommendations": recommendations}
+
+
+@app.get("/actor/{person_id}/discover")
+def actor_discover(person_id: int, query: str = "", region: str = "US"):
+    """'Break out of the filter bubble' — recommends OTHER people's work
+    (not this actor's own), bridged via shared keywords or the seed
+    title's director. Query is optional; empty means "surprise me" (picks
+    the actor's highest-rated title as the seed with no specific angle).
+    Slower than /works or /chat — runs a 6-node LangGraph pipeline with its
+    own fresh TMDb calls (keywords/credits/discover aren't cached the way
+    /works's data is, since this is an occasional action, not hit on every
+    page load)."""
+    try:
+        person = get_person(person_id)
+    except ConfigError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=404, detail=f"No person with id {person_id}")
+
+    works = get_actor_works(person_id, region)
+    all_titles = _flatten_titles(works)
+
+    if not all_titles:
+        raise HTTPException(status_code=404, detail="No titles found for this actor to build recommendations from")
+
+    try:
+        result = discover(person["name"], all_titles, region, query)
+    except GeminiConfigError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    except RateLimitError as e:
+        raise HTTPException(status_code=429, detail=str(e))
+
+    return {
+        "person": {"id": person["id"], "name": person["name"]},
+        "query": query,
+        "seed": {"name": result["seed"]["name"], "id": result["seed"]["id"], "media_type": result["seed"]["media_type"]},
+        "recommendations": result["recommendations"],
+    }
 
 
 @app.get("/")

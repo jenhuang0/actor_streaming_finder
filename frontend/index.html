@@ -261,7 +261,7 @@
   .chat-section form {
     margin-bottom: 0;
   }
-  #chat-status {
+  .status-line {
     display: flex;
     align-items: center;
     gap: 0.5rem;
@@ -270,7 +270,7 @@
     min-height: 1.1rem;
     margin-top: 0.6rem;
   }
-  #chat-status.error { color: #ff6b6b; }
+  .status-line.error { color: #ff6b6b; }
   .chat-results {
     display: flex;
     flex-direction: column;
@@ -314,6 +314,30 @@
     font-size: 0.82rem;
     line-height: 1.35;
   }
+
+  /* Discovery section (Phase 3 — LangGraph) reuses .chat-section/
+     .chat-results/.chat-result-card styling; only its own extra bits below. */
+  .discover-heading {
+    font-weight: 700;
+    font-size: 1rem;
+    margin-bottom: 0.2rem;
+  }
+  .discover-sub {
+    color: var(--muted);
+    font-size: 0.8rem;
+    margin: 0 0 0.8rem;
+  }
+  .discover-hint {
+    color: var(--muted);
+    font-size: 0.75rem;
+    margin: 0.4rem 0 0;
+  }
+  #discover-seed {
+    color: var(--muted);
+    font-size: 0.82rem;
+    margin-top: 0.6rem;
+  }
+  #discover-seed strong { color: var(--text); }
 
   /* Provider rows */
   .provider-row {
@@ -565,8 +589,21 @@
       <input type="text" id="chat-input" placeholder='Ask, e.g. "something darkly comedic"' autocomplete="off" required />
       <button type="submit">Ask</button>
     </form>
-    <div id="chat-status"></div>
-    <div id="chat-results"></div>
+    <div id="chat-status" class="status-line"></div>
+    <div id="chat-results" class="chat-results"></div>
+  </div>
+
+  <div id="discover-section" class="chat-section" style="display:none">
+    <div class="discover-heading">🔀 More Like This — From Other Actors &amp; Directors</div>
+    <p class="discover-sub">Type a title, genre, or mood, and get picks by <em>other</em> actors and directors — not more of this actor's own work.</p>
+    <form id="discover-form">
+      <input type="text" id="discover-input" placeholder='e.g. "a heist movie", "cozy comfort watch", or a title above' autocomplete="off" />
+      <button type="submit">Discover</button>
+    </form>
+    <p class="discover-hint">Leave it blank for a surprise pick based on this actor's best-rated title.</p>
+    <div id="discover-status" class="status-line"></div>
+    <div id="discover-seed"></div>
+    <div id="discover-results" class="chat-results"></div>
   </div>
 
   <div id="results"></div>
@@ -614,6 +651,12 @@
   const chatInputEl = document.getElementById("chat-input");
   const chatStatusEl = document.getElementById("chat-status");
   const chatResultsEl = document.getElementById("chat-results");
+  const discoverSectionEl = document.getElementById("discover-section");
+  const discoverFormEl = document.getElementById("discover-form");
+  const discoverInputEl = document.getElementById("discover-input");
+  const discoverStatusEl = document.getElementById("discover-status");
+  const discoverSeedEl = document.getElementById("discover-seed");
+  const discoverResultsEl = document.getElementById("discover-results");
 
   // Cards are built from HTML strings (see titleCardHtml), so each card
   // gets a data-idx pointing back into this array rather than trying to
@@ -632,6 +675,7 @@
   // handler below for why this matters (Gemini free-tier latency varies
   // wildly, so responses can arrive out of order).
   let chatRequestToken = 0;
+  let discoverRequestToken = 0; // same guard, for the Phase 3 discover form
 
   function setStatus(text, { error = false, loading = false } = {}) {
     statusEl.innerHTML = loading
@@ -658,6 +702,14 @@
     chatStatusEl.textContent = "";
     chatStatusEl.className = "";
     chatResultsEl.innerHTML = "";
+
+    discoverRequestToken++;
+    discoverSectionEl.style.display = "none";
+    discoverInputEl.value = "";
+    discoverStatusEl.textContent = "";
+    discoverStatusEl.className = "";
+    discoverSeedEl.innerHTML = "";
+    discoverResultsEl.innerHTML = "";
   }
 
   function openModal(entry) {
@@ -692,6 +744,7 @@
   }
   resultsEl.addEventListener("click", cardClickHandler);
   chatResultsEl.addEventListener("click", cardClickHandler);
+  discoverResultsEl.addEventListener("click", cardClickHandler);
 
   modalOverlayEl.querySelector(".modal-close").addEventListener("click", closeModal);
   modalOverlayEl.addEventListener("click", (e) => {
@@ -887,6 +940,7 @@
         for (const t of titles) titleLookup[t.name] = t;
       }
       chatSectionEl.style.display = "block";
+      discoverSectionEl.style.display = "block";
 
       const providers = sortProviders(Object.entries(data.by_provider));
 
@@ -920,7 +974,12 @@
 
   function setChatStatus(text, { error = false, loading = false } = {}) {
     chatStatusEl.innerHTML = loading ? `<span class="spinner"></span><span>${text}</span>` : text;
-    chatStatusEl.className = error ? "error" : "";
+    chatStatusEl.className = "status-line" + (error ? " error" : "");
+  }
+
+  function setDiscoverStatus(text, { error = false, loading = false } = {}) {
+    discoverStatusEl.innerHTML = loading ? `<span class="spinner"></span><span>${text}</span>` : text;
+    discoverStatusEl.className = "status-line" + (error ? " error" : "");
   }
 
   function chatResultCardHtml(rec) {
@@ -992,6 +1051,78 @@
       clearTimeout(slowNotice);
       if (myToken !== chatRequestToken) return;
       setChatStatus(err.message, { error: true });
+    }
+  });
+
+  function discoverResultCardHtml(rec) {
+    // Unlike chat's recommendations, these are titles that are NOT in the
+    // actor's own filmography (that's the whole point) — so titleLookup
+    // won't have them. Their full poster/overview/rating already comes
+    // straight from the API response.
+    const title = {
+      name: rec.name,
+      poster_path: rec.poster_path,
+      overview: rec.overview,
+      vote_average: rec.vote_average,
+      genres: [],
+    };
+    const imageHtml = title.poster_path
+      ? `<img src="${POSTER_BASE}${title.poster_path}" alt="${rec.name}" loading="lazy" />`
+      : `<div class="placeholder">${rec.name}</div>`;
+
+    const idx = cardData.push({ title, actorName: rec.name, actorProfilePath: null }) - 1;
+
+    const providerNote =
+      rec.providers && rec.providers.length
+        ? `<div class="reason" style="margin-top:0.15rem">📺 ${rec.providers.join(", ")}</div>`
+        : "";
+
+    return `
+      <div class="chat-result-card" data-idx="${idx}">
+        ${imageHtml}
+        <div>
+          <div class="name">${rec.name}</div>
+          <div class="reason">${rec.reason}</div>
+          ${providerNote}
+        </div>
+      </div>
+    `;
+  }
+
+  discoverFormEl.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!currentPerson) return;
+    const query = discoverInputEl.value.trim(); // optional — empty means "surprise me"
+
+    const myToken = ++discoverRequestToken;
+
+    discoverResultsEl.innerHTML = "";
+    discoverSeedEl.innerHTML = "";
+    setDiscoverStatus("Exploring...", { loading: true });
+
+    // This runs a 6-node LangGraph pipeline with its own fresh TMDb calls
+    // (not cached the way /works is) — slower than chat, needs the same
+    // "still working" reassurance.
+    const slowNotice = setTimeout(() => {
+      if (myToken !== discoverRequestToken) return;
+      setDiscoverStatus("Still exploring — this runs a multi-step pipeline, can take a bit...", {
+        loading: true,
+      });
+    }, 6000);
+
+    try {
+      const data = await apiGet(
+        `/actor/${currentPerson.id}/discover?region=${currentRegion}&query=${encodeURIComponent(query)}`
+      );
+      clearTimeout(slowNotice);
+      if (myToken !== discoverRequestToken) return; // a newer request was already made — drop this stale response
+      setDiscoverStatus("");
+      discoverSeedEl.innerHTML = `Seed: <strong>${data.seed.name}</strong>`;
+      discoverResultsEl.innerHTML = data.recommendations.map(discoverResultCardHtml).join("");
+    } catch (err) {
+      clearTimeout(slowNotice);
+      if (myToken !== discoverRequestToken) return;
+      setDiscoverStatus(err.message, { error: true });
     }
   });
 

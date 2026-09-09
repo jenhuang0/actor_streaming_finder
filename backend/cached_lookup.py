@@ -46,6 +46,8 @@ def get_actor_works(person_id: int, region: str = "US") -> dict:
 
     def _card(title: dict, genre_names: list[str]) -> dict:
         return {
+            "id": title["id"],
+            "media_type": title["media_type"],
             "name": title.get("title") or title.get("name", "Unknown"),
             "poster_path": title.get("poster_path"),
             "overview": title.get("overview"),

@@ -158,8 +158,14 @@ def upsert_providers(conn: sqlite3.Connection, title_id: int, provider_names: li
 
 def _title_card(row: sqlite3.Row) -> dict:
     """Shape used everywhere a title is shown with its poster/rating/genres —
-    the frontend's card grid, not just a plain name string."""
+    the frontend's card grid, not just a plain name string. id/media_type
+    are included (even though the original card grid UI doesn't need them)
+    because Phase 3 (discovery) needs a real TMDb id to fetch keywords/
+    credits for a title — additive fields, doesn't break anything reading
+    only the fields it already knew about."""
     return {
+        "id": row["id"],
+        "media_type": row["media_type"],
         "name": row["name"],
         "poster_path": row["poster_path"],
         "overview": row["overview"],
@@ -173,7 +179,7 @@ def get_cached_works(conn: sqlite3.Connection, actor_id: int, region: str) -> di
     the local cache instead of TMDb."""
     titles = conn.execute(
         """
-        SELECT t.id, t.name, t.poster_path, t.overview, t.vote_average, t.genres
+        SELECT t.id, t.media_type, t.name, t.poster_path, t.overview, t.vote_average, t.genres
         FROM titles t
         JOIN actor_titles at ON at.title_id = t.id
         WHERE at.actor_id = ?
